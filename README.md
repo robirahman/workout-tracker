@@ -47,14 +47,16 @@ worker and module loading work.)
 
 ## Deployment
 
-Deployed via GitHub Pages from `main` (see `.github/workflows/deploy.yml`).
+Deployed via **GitHub Pages, served directly from the `main` branch** (no build
+step — it's a static site).
 
 Because the app is served at `robirahman.com/workout-tracker` (a **project page**
 under the apex domain), all asset paths are relative and there is **no `CNAME`
 file in this repo** — the apex domain is owned by the `robirahman.github.io`
 user-site repo. To set up:
 
-1. In **this** repo: Settings → Pages → Source = **GitHub Actions**.
+1. In **this** repo: Settings → Pages → Source = **Deploy from a branch** →
+   Branch = `main`, folder = `/ (root)` → Save.
 2. Ensure your `robirahman.github.io` repo has `robirahman.com` configured as its
    custom domain (DNS `A`/`AAAA` + `CNAME` records pointing at GitHub Pages).
    Project pages are then served automatically at `robirahman.com/<repo>`.
