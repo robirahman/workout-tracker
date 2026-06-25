@@ -113,6 +113,10 @@
 
     v.appendChild(el('div', { id: 'timerBar', class: 'timer-bar hidden' }));
     v.appendChild(el('button', { class: 'btn primary block big', onclick: finishWorkout }, ['Finish & Save']));
+
+    // restore the rest timer if it's still running after a re-render
+    if (Timer.isRunning()) { showTimerBar(); updateTimerBar(Timer.remaining()); }
+    else document.body.classList.remove('timer-active');
   }
 
   function exerciseCard(ex, exIdx) {
@@ -176,7 +180,7 @@
     render();
   }
 
-  function smallStep() { return Math.min.apply(null, profile.settings.plates) * 2; }
+  function smallStep() { return Program.smallestPair(profile.settings); }
 
   function startRest(kind) {
     const secs = profile.settings.restSeconds[kind] || profile.settings.restSeconds.normal;
@@ -188,15 +192,23 @@
     const bar = $('#timerBar');
     if (!bar) return;
     bar.classList.remove('hidden');
+    document.body.classList.add('timer-active');
+  }
+
+  function hideTimerBar() {
+    const bar = $('#timerBar');
+    if (bar) bar.classList.add('hidden');
+    document.body.classList.remove('timer-active');
   }
 
   function updateTimerBar(remaining, total) {
     const bar = $('#timerBar');
     if (!bar) return;
+    bar.classList.remove('hidden');
     if (remaining <= 0) {
       bar.innerHTML = '';
       bar.appendChild(el('div', { class: 'timer-done' }, ['Rest complete — go!']));
-      setTimeout(() => { if ($('#timerBar')) $('#timerBar').classList.add('hidden'); }, 4000);
+      setTimeout(hideTimerBar, 4000);
       return;
     }
     const mm = Math.floor(remaining / 60), ss = remaining % 60;
@@ -205,13 +217,14 @@
       el('button', { class: 'btn ghost small', onclick: () => { Timer.addSeconds(-15); } }, ['−15s']),
       el('div', { class: 'timer-clock' }, [mm + ':' + (ss < 10 ? '0' : '') + ss]),
       el('button', { class: 'btn ghost small', onclick: () => { Timer.addSeconds(15); } }, ['+15s']),
-      el('button', { class: 'btn ghost small', onclick: () => { Timer.stop(); $('#timerBar').classList.add('hidden'); } }, ['Skip']),
+      el('button', { class: 'btn ghost small', onclick: () => { Timer.stop(); hideTimerBar(); } }, ['Skip']),
     ]));
   }
 
   function cancelWorkout() {
     if (!confirm('Discard this workout?')) return;
     Timer.stop();
+    hideTimerBar();
     active = null;
     clearActivePersist();
     render();
@@ -221,6 +234,7 @@
     const anyLogged = active.exercises.some((ex) => ex.sets.some((s) => s.done));
     if (!anyLogged && !confirm('No sets logged. Save anyway?')) return;
     Timer.stop();
+    hideTimerBar();
 
     const session = {
       id: Storage.uid(),
@@ -353,6 +367,7 @@
     if (canvas) Charts.drawLineChart(canvas, pts, {
       color: '#4f8cff',
       xLabels: pts.length ? [fmtDate(pts[0].date), fmtDate(pts[pts.length - 1].date)] : null,
+      format: (p) => [fmtDate(p.date), fmtW(p.y)],
     });
     const stat = $('#exStat');
     if (stat && pts.length) {
@@ -367,6 +382,7 @@
     if (canvas) Charts.drawLineChart(canvas, pts, {
       color: '#34c759',
       xLabels: pts.length ? [fmtDate(pts[0].date), fmtDate(pts[pts.length - 1].date)] : null,
+      format: (p) => [fmtDate(p.date), fmtW(p.y)],
     });
   }
 
@@ -400,15 +416,7 @@
       settingSelect('Next is', profile.state.nextWorkout, [['A', 'Workout A'], ['B', 'Workout B']], (val) => { profile.state.nextWorkout = val; save(); }),
     ]));
 
-    v.appendChild(el('div', { class: 'card' }, [
-      el('h3', {}, ['Plates available (per side, ' + s.unit + ')']),
-      el('div', { class: 'muted small' }, ['Comma-separated, largest first.']),
-      el('input', { class: 'input', id: 'platesInput', value: s.plates.join(', ') }),
-      el('button', { class: 'btn small', onclick: () => {
-        const parsed = ($('#platesInput').value || '').split(',').map((x) => parseFloat(x.trim())).filter((x) => x > 0).sort((a, b) => b - a);
-        if (parsed.length) { s.plates = parsed; save(); render(); }
-      } }, ['Save plates']),
-    ]));
+    v.appendChild(platesCard());
 
     v.appendChild(el('div', { class: 'card' }, [
       el('h3', {}, ['Data']),
@@ -418,12 +426,57 @@
     ]));
   }
 
+  // Plates panel: add a plate of any weight and set how many you own.
+  function platesCard() {
+    const s = profile.settings;
+    // migrate legacy number arrays -> { w, count }
+    s.plates = Program.normalizePlates(s.plates).map((p) => ({ w: p.w, count: p.count === Infinity ? 4 : p.count }));
+
+    const list = el('div', { class: 'plate-list' });
+    const card = el('div', { class: 'card' }, [
+      el('h3', {}, ['Plates owned (' + s.unit + ')']),
+      el('div', { class: 'muted small' }, ['Set how many of each plate you own (total, both sides). The bar loads pairs, so the calculator uses half.']),
+      list,
+      el('button', { class: 'btn small', onclick: () => {
+        s.plates.push({ w: 0, count: 2 });
+        save(); refresh();
+      } }, ['+ Add plate']),
+    ]);
+
+    function commitSort() {
+      s.plates = s.plates.filter((p) => p.w > 0).sort((a, b) => b.w - a.w);
+    }
+
+    function refresh() {
+      list.innerHTML = '';
+      s.plates.forEach((p, idx) => {
+        const wInput = el('input', { class: 'input plate-w', type: 'number', step: 'any', inputmode: 'decimal', value: p.w || '' });
+        wInput.addEventListener('change', () => { const v = parseFloat(wInput.value); p.w = isNaN(v) ? 0 : v; commitSort(); save(); refresh(); });
+        list.appendChild(el('div', { class: 'plate-row' }, [
+          el('div', { class: 'plate-wwrap' }, [wInput, el('span', { class: 'muted small' }, [s.unit])]),
+          el('div', { class: 'plate-count' }, [
+            el('button', { class: 'stepper', onclick: () => { p.count = Math.max(0, (p.count || 0) - 1); save(); refresh(); } }, ['–']),
+            el('span', { class: 'pcount' }, [String(p.count || 0)]),
+            el('button', { class: 'stepper', onclick: () => { p.count = (p.count || 0) + 1; save(); refresh(); } }, ['+']),
+          ]),
+          el('button', { class: 'btn ghost small', onclick: () => { s.plates.splice(idx, 1); save(); refresh(); } }, ['🗑']),
+        ]));
+      });
+      if (!s.plates.length) list.appendChild(el('div', { class: 'muted small' }, ['No plates yet — add some.']));
+    }
+
+    refresh();
+    return card;
+  }
+
   function convertUnits(to) {
     const s = profile.settings;
     const conv = to === 'kg' ? Program.lbsToKg : Program.kgToLbs;
-    const r = (x) => Program.roundLoadable(conv(x), { plates: to === 'kg' ? [25, 20, 15, 10, 5, 2.5, 1.25] : [45, 35, 25, 10, 5, 2.5] });
+    const kgPlates = [{ w: 25, count: 4 }, { w: 20, count: 4 }, { w: 15, count: 2 }, { w: 10, count: 4 }, { w: 5, count: 4 }, { w: 2.5, count: 2 }, { w: 1.25, count: 2 }];
+    const lbPlates = [{ w: 45, count: 4 }, { w: 35, count: 0 }, { w: 25, count: 4 }, { w: 10, count: 4 }, { w: 5, count: 4 }, { w: 2.5, count: 2 }];
+    const r = (x) => Program.roundLoadable(conv(x), { unit: to, plates: to === 'kg' ? kgPlates : lbPlates });
     s.barWeight = to === 'kg' ? 20 : 45;
-    s.plates = to === 'kg' ? [25, 20, 15, 10, 5, 2.5, 1.25] : [45, 35, 25, 10, 5, 2.5];
+    s.plates = to === 'kg' ? kgPlates : lbPlates;
     Program.CORE_EXERCISES.forEach((n) => {
       if (profile.state.exercises[n]) profile.state.exercises[n].weight = r(profile.state.exercises[n].weight);
       if (s.increments[n] != null) s.increments[n] = conv(s.increments[n]);

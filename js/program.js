@@ -73,9 +73,22 @@
     return sets;
   }
 
+  // Plates may be stored either as plain numbers (legacy) or as { w, count }
+  // objects (count = total owned across both sides). Normalize to objects.
+  function normalizePlates(plates) {
+    if (!plates || !plates.length) return [];
+    return plates
+      .map((p) => (typeof p === 'number'
+        ? { w: p, count: Infinity }
+        : { w: Number(p.w), count: (p.count == null ? Infinity : Number(p.count)) }))
+      .filter((p) => p.w > 0)
+      .sort((a, b) => b.w - a.w);
+  }
+
   function smallestPair(settings) {
-    const plates = settings.plates && settings.plates.length ? settings.plates : [2.5];
-    return Math.min.apply(null, plates) * 2;
+    const ws = normalizePlates(settings.plates).filter((p) => p.count > 0).map((p) => p.w);
+    if (!ws.length) return settings.unit === 'kg' ? 2.5 : 5;
+    return Math.min.apply(null, ws) * 2;
   }
 
   function roundLoadable(weight, settings) {
@@ -119,16 +132,18 @@
   // that can't be made with available plates.
   function platesPerSide(totalWeight, settings) {
     const bar = settings.barWeight;
-    let perSideWeight = (totalWeight - bar) / 2;
+    const perSideWeight = (totalWeight - bar) / 2;
     const result = [];
     if (perSideWeight <= 0) return { perSide: [], leftover: 0, perSideWeight: 0 };
-    const plates = (settings.plates || []).slice().sort((a, b) => b - a);
+    const plates = normalizePlates(settings.plates);
     let remaining = perSideWeight;
     plates.forEach((p) => {
-      let count = Math.floor(remaining / p + 1e-9);
+      const perSideAvail = p.count === Infinity ? Infinity : Math.floor(p.count / 2);
+      let count = Math.floor(remaining / p.w + 1e-9);
+      if (count > perSideAvail) count = perSideAvail;
       if (count > 0) {
-        result.push({ plate: p, count });
-        remaining -= count * p;
+        result.push({ plate: p.w, count });
+        remaining -= count * p.w;
       }
     });
     return { perSide: result, leftover: Math.round(remaining * 100) / 100, perSideWeight };
@@ -146,6 +161,8 @@
     applyResults,
     platesPerSide,
     roundLoadable,
+    normalizePlates,
+    smallestPair,
     lbsToKg,
     kgToLbs,
   };

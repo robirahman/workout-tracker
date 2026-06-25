@@ -43,6 +43,8 @@ body {
 
 /* main view */
 #view { padding: 14px 14px calc(var(--tabbar-h) + 24px); }
+/* when the rest timer is floating, reserve space so the Finish button clears it */
+body.timer-active #view { padding-bottom: calc(var(--tabbar-h) + 100px); }
 
 /* cards */
 .card {
@@ -170,6 +172,14 @@ select.input { appearance: none; }
 }
 .tab .ti { font-size: 20px; }
 .tab.active { color: var(--primary); }
+
+/* plates panel */
+.plate-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.plate-row { display: flex; align-items: center; gap: 10px; }
+.plate-wwrap { display: flex; align-items: center; gap: 6px; flex: 1; }
+.plate-wwrap .plate-w { width: 100%; margin: 0; }
+.plate-count { display: flex; align-items: center; gap: 8px; }
+.plate-count .pcount { min-width: 28px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 /* profiles sheet */
 .overlay {

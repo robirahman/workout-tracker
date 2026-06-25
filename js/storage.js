@@ -21,8 +21,16 @@
       deloadPercent: 10,      // % drop on deload
       restSeconds: { normal: 90, hard: 180, fail: 300 },
       warmupEnabled: true,
-      // plates available per side, largest first (lbs defaults)
-      plates: [45, 35, 25, 10, 5, 2.5],
+      // plates owned: { w: weight, count: total owned across both sides }.
+      // The calculator loads pairs, so per side it can use floor(count / 2).
+      plates: [
+        { w: 45, count: 4 },
+        { w: 35, count: 0 },
+        { w: 25, count: 4 },
+        { w: 10, count: 4 },
+        { w: 5, count: 4 },
+        { w: 2.5, count: 2 },
+      ],
     };
   }
 
