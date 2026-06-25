@@ -1,0 +1,9 @@
+# Personal data exports — never commit these to the public repo
+*.csv
+*-workout-tracker.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+node_modules/
