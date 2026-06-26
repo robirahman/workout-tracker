@@ -13,7 +13,8 @@
 
   function defaultSettings() {
     return {
-      unit: 'lbs',            // 'lbs' | 'kg'
+      unit: 'lbs',            // weight unit: 'lbs' | 'kg'
+      distanceUnit: 'km',     // run distance unit: 'km' | 'mi'
       barWeight: 45,
       increments: { Squat: 5, 'Bench Press': 5, 'Barbell Row': 5, 'Overhead Press': 5, Deadlift: 10 },
       startingWeights: { Squat: 45, 'Bench Press': 45, 'Barbell Row': 65, 'Overhead Press': 45, Deadlift: 95 },
@@ -52,7 +53,9 @@
           Deadlift: { weight: s.startingWeights.Deadlift, fails: 0 },
         },
       },
-      workouts: [],        // completed workout sessions, newest pushed
+      workouts: [],        // completed lifting sessions, newest pushed
+      runs: [],            // completed runs: c25k or custom
+      runState: { nextSessionIndex: 0 }, // progress through the C25K plan (0..26)
       bodyWeights: [],     // { date, weight }
     };
   }
@@ -150,6 +153,8 @@
       clone.settings.restSeconds = Object.assign({}, d.settings.restSeconds, (clone.settings || {}).restSeconds || {});
       clone.state = clone.state || d.state;
       clone.workouts = clone.workouts || [];
+      clone.runs = clone.runs || [];
+      clone.runState = clone.runState || { nextSessionIndex: 0 };
       clone.bodyWeights = clone.bodyWeights || [];
       r.profiles[clone.id] = clone;
       r.currentProfileId = clone.id;

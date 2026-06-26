@@ -173,6 +173,30 @@ select.input { appearance: none; }
 .tab .ti { font-size: 20px; }
 .tab.active { color: var(--primary); }
 
+/* run tab */
+.progressbar { height: 8px; background: var(--bg-elev); border-radius: 999px; overflow: hidden; margin: 8px 0; }
+.progressbar-fill { height: 100%; background: var(--ok); border-radius: 999px; transition: width .3s ease; }
+.run-summary { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+.field.grow { flex: 1; }
+.badge.run { background: #ff9f0a; color: #2b1d00; }
+
+/* guided run player */
+.run-stage {
+  border-radius: var(--radius); padding: 32px 16px; margin: 12px 0; text-align: center;
+  background: var(--bg-elev); border: 1px solid var(--border); transition: background .3s ease;
+}
+.run-stage.phase-run { background: linear-gradient(160deg, #1c5e35, #114023); border-color: #2e8b50; }
+.run-stage.phase-walk,
+.run-stage.phase-warmup,
+.run-stage.phase-cooldown { background: linear-gradient(160deg, #1b3a5e, #112a40); border-color: #2e5e8b; }
+.run-stage.paused { filter: grayscale(.5) brightness(.8); }
+.run-phase { font-size: 22px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.run-clock { font-size: clamp(64px, 22vw, 96px); font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; margin: 6px 0; }
+.run-next { font-size: 15px; min-height: 20px; }
+.run-prog { margin-top: 6px; }
+.run-controls { display: flex; gap: 10px; }
+.run-controls .btn { flex: 1; }
+
 /* plates panel */
 .plate-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
 .plate-row { display: flex; align-items: center; gap: 10px; }

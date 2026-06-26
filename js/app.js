@@ -1,11 +1,20 @@
 /* app.js — UI controller, routing, and active-workout flow. */
 (function (WT) {
   'use strict';
-  const { Storage, Program, Timer, IO, Charts } = WT;
+  const { Storage, Program, Timer, IO, Charts, RunProgram, RunPlayer } = WT;
 
   let profile = null;        // current profile object (mutable, saved on change)
-  let active = null;         // in-progress workout session (not yet saved)
+  let active = null;         // in-progress lifting session (not yet saved)
+  let activeRun = null;      // in-progress guided run { session, startedISO }
   let tab = 'workout';
+
+  const TABS = [
+    ['workout', 'Lift', '🏋️'],
+    ['run', 'Run', '🏃'],
+    ['history', 'History', '📋'],
+    ['progress', 'Progress', '📈'],
+    ['settings', 'Settings', '⚙️'],
+  ];
 
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
@@ -24,11 +33,28 @@
   const unit = () => profile.settings.unit;
   const fmtW = (w) => (w == null ? '–' : (Math.round(w * 100) / 100) + ' ' + unit());
 
+  const distUnit = () => profile.settings.distanceUnit || 'km';
+  const fmtDist = (d) => (d == null ? '–' : (Math.round(d * 100) / 100) + ' ' + distUnit());
+  // pace in mm:ss per distance unit, from distance + seconds
+  function fmtPace(distance, seconds) {
+    if (!distance || !seconds) return '–';
+    return RunProgram.fmtMMSS(seconds / distance) + '/' + distUnit();
+  }
+
   function save() { Storage.saveProfile(profile); }
+
+  // older profiles may predate running support — backfill the fields
+  function ensureRunFields() {
+    if (!profile) return;
+    if (!profile.runs) profile.runs = [];
+    if (!profile.runState) profile.runState = { nextSessionIndex: 0 };
+    if (!profile.settings.distanceUnit) profile.settings.distanceUnit = 'km';
+  }
 
   // ---------------------------------------------------------------- bootstrap
   function init() {
     profile = Storage.getCurrentProfile();
+    if (profile) ensureRunFields();
     renderChrome();
     if (!profile) { renderOnboarding(); return; }
     render();
@@ -45,22 +71,22 @@
     ]));
     app.appendChild(el('main', { id: 'view' }));
     app.appendChild(el('nav', { class: 'tabbar', id: 'tabbar' },
-      [['workout', 'Workout', '🏋️'], ['history', 'History', '📋'], ['progress', 'Progress', '📈'], ['settings', 'Settings', '⚙️']]
-        .map(([id, label, icon]) => el('button', {
-          class: 'tab' + (tab === id ? ' active' : ''),
-          onclick: () => { tab = id; render(); },
-        }, [el('span', { class: 'ti' }, [icon]), el('span', {}, [label])]))));
+      TABS.map(([id, label, icon]) => el('button', {
+        class: 'tab' + (tab === id ? ' active' : ''),
+        onclick: () => { tab = id; render(); },
+      }, [el('span', { class: 'ti' }, [icon]), el('span', {}, [label])]))));
   }
 
   function render() {
     if (!profile) { renderOnboarding(); return; }
     $('#profileBtn').textContent = profile.name;
     $$('#tabbar .tab').forEach((b, i) => {
-      b.classList.toggle('active', ['workout', 'history', 'progress', 'settings'][i] === tab);
+      b.classList.toggle('active', TABS[i][0] === tab);
     });
     const v = $('#view');
     v.innerHTML = '';
     if (tab === 'workout') renderWorkout(v);
+    else if (tab === 'run') renderRun(v);
     else if (tab === 'history') renderHistory(v);
     else if (tab === 'progress') renderProgress(v);
     else if (tab === 'settings') renderSettings(v);
@@ -300,36 +326,284 @@
     ]));
   }
 
+  // --------------------------------------------------------------------- run
+  function renderRun(v) {
+    if (activeRun) { renderActiveRun(v); return; }
+
+    const idx = profile.runState.nextSessionIndex || 0;
+    const total = RunProgram.totalSessions();
+    const done = Math.min(idx, total);
+    const finishedProgram = idx >= total;
+    const sel = RunProgram.getSession(Math.min(idx, total - 1));
+
+    // C25K card
+    const sessionPicker = el('select', { class: 'input', id: 'c25kPick' },
+      RunProgram.LIST.map((s) => {
+        const o = el('option', { value: s.index }, ['Week ' + s.week + ' · Day ' + s.day + (s.index < done ? ' ✓' : '')]);
+        if (s.index === Math.min(idx, total - 1)) o.selected = true;
+        return o;
+      }));
+
+    v.appendChild(el('div', { class: 'card' }, [
+      el('div', { class: 'row between' }, [
+        el('h2', {}, ['Couch to 5K']),
+        el('span', { class: 'pill' }, [done + ' / ' + total + ' done']),
+      ]),
+      el('div', { class: 'progressbar' }, [el('div', { class: 'progressbar-fill', style: 'width:' + Math.round((done / total) * 100) + '%' })]),
+      finishedProgram
+        ? el('p', { class: 'muted' }, ['🎉 Program complete! Pick any session to repeat, or log a custom run below.'])
+        : el('p', { class: 'muted small' }, ['Next: Week ' + sel.week + ' · Day ' + sel.day]),
+      el('label', { class: 'field' }, [el('span', {}, ['Session']), sessionPicker]),
+      (function () {
+        const picked = RunProgram.getSession(Math.min(idx, total - 1));
+        const dur = RunProgram.sessionDuration(picked);
+        return el('div', { class: 'run-summary', id: 'runSummary' }, [
+          el('div', {}, [picked.summary]),
+          el('div', { class: 'muted small' }, ['Total ~' + Math.round(dur / 60) + ' min (incl. 5-min warm-up & cool-down)']),
+        ]);
+      })(),
+      el('button', { class: 'btn primary block big', onclick: () => {
+        const i = parseInt($('#c25kPick').value, 10) || 0;
+        startGuidedRun(i);
+      } }, ['Start guided run']),
+    ]));
+
+    // update summary when picker changes
+    sessionPicker.addEventListener('change', () => {
+      const s = RunProgram.getSession(parseInt(sessionPicker.value, 10) || 0);
+      const sum = $('#runSummary');
+      if (sum) {
+        sum.innerHTML = '';
+        sum.appendChild(el('div', {}, [s.summary]));
+        sum.appendChild(el('div', { class: 'muted small' }, ['Total ~' + Math.round(RunProgram.sessionDuration(s) / 60) + ' min (incl. warm-up & cool-down)']));
+      }
+    });
+
+    // custom run logger
+    v.appendChild(el('div', { class: 'card' }, [
+      el('h3', {}, ['Log a custom run']),
+      el('div', { class: 'row gap' }, [
+        el('label', { class: 'field grow' }, [el('span', {}, ['Distance (' + distUnit() + ')']),
+          el('input', { id: 'runDist', class: 'input', type: 'number', step: 'any', inputmode: 'decimal', placeholder: '5.0' })]),
+        el('label', { class: 'field grow' }, [el('span', {}, ['Time (min:sec)']),
+          el('input', { id: 'runTime', class: 'input', type: 'text', inputmode: 'numeric', placeholder: '30:00' })]),
+      ]),
+      el('label', { class: 'field' }, [el('span', {}, ['Notes (optional)']),
+        el('input', { id: 'runNotes', class: 'input', placeholder: 'How did it feel?' })]),
+      el('button', { class: 'btn block', onclick: saveCustomRun }, ['Save run']),
+    ]));
+
+    // recent runs
+    if (profile.runs.length) {
+      const recent = profile.runs.slice().reverse().slice(0, 5);
+      v.appendChild(el('div', { class: 'card' }, [
+        el('h3', {}, ['Recent runs']),
+        el('ul', { class: 'preview' }, recent.map((r) => el('li', {}, [
+          el('span', {}, [runLabel(r)]),
+          el('span', { class: 'muted' }, [fmtDate(r.date)]),
+        ]))),
+      ]));
+    }
+  }
+
+  function parseTimeToSeconds(str) {
+    if (!str) return null;
+    str = String(str).trim();
+    if (str.indexOf(':') >= 0) {
+      const parts = str.split(':').map((x) => parseInt(x, 10) || 0);
+      if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+      return parts[0] * 60 + parts[1];
+    }
+    const m = parseFloat(str);
+    return isNaN(m) ? null : Math.round(m * 60); // bare number = minutes
+  }
+
+  function saveCustomRun() {
+    const dist = parseFloat($('#runDist').value);
+    const secs = parseTimeToSeconds($('#runTime').value);
+    if (!dist && !secs) { alert('Enter a distance and/or time.'); return; }
+    profile.runs.push({
+      id: Storage.uid(),
+      kind: 'custom',
+      date: new Date().toISOString(),
+      distance: dist || null,
+      durationSec: secs || null,
+      notes: ($('#runNotes').value || '').trim(),
+    });
+    profile.runs.sort((a, b) => (a.date < b.date ? -1 : 1));
+    save();
+    render();
+  }
+
+  function runLabel(r) {
+    if (r.kind === 'c25k') {
+      return 'C25K W' + r.week + 'D' + r.day + (r.durationSec ? ' · ' + RunProgram.fmtMMSS(r.durationSec) : '');
+    }
+    const parts = [];
+    if (r.distance) parts.push(fmtDist(r.distance));
+    if (r.durationSec) parts.push(RunProgram.fmtMMSS(r.durationSec));
+    if (r.distance && r.durationSec) parts.push(fmtPace(r.distance, r.durationSec));
+    return parts.join(' · ') || 'Run';
+  }
+
+  // ---- guided run player ----
+  function startGuidedRun(sessionIndex) {
+    const session = RunProgram.getSession(sessionIndex);
+    activeRun = { index: sessionIndex, week: session.week, day: session.day, startedISO: new Date().toISOString() };
+    RunPlayer.load(session.intervals, {
+      onTick: updateRunUI,
+      onIntervalChange: updateRunUI,
+      onComplete: onRunComplete,
+    });
+    render();
+    RunPlayer.start();
+  }
+
+  function renderActiveRun(v) {
+    const session = RunProgram.getSession(activeRun.index);
+    v.appendChild(el('div', { class: 'row between' }, [
+      el('h2', {}, ['Week ' + session.week + ' · Day ' + session.day]),
+      el('button', { class: 'btn ghost small', onclick: cancelRun }, ['Stop']),
+    ]));
+    v.appendChild(el('div', { class: 'run-stage', id: 'runStage' }, [
+      el('div', { class: 'run-phase', id: 'runPhase' }, ['Warm up']),
+      el('div', { class: 'run-clock', id: 'runClock' }, ['0:00']),
+      el('div', { class: 'run-next muted', id: 'runNext' }, ['']),
+      el('div', { class: 'run-prog muted small', id: 'runProg' }, ['']),
+    ]));
+    v.appendChild(el('div', { class: 'run-controls' }, [
+      el('button', { class: 'btn', id: 'runPause', onclick: () => { RunPlayer.togglePause(); } }, ['Pause']),
+      el('button', { class: 'btn', onclick: () => { RunPlayer.skip(); } }, ['Skip ▸']),
+      el('button', { class: 'btn primary', onclick: finishRunEarly }, ['Finish']),
+    ]));
+    // populate immediately
+    updateRunUI(RunPlayer.snapshot());
+  }
+
+  function updateRunUI(snap) {
+    if (!snap || !snap.interval) return;
+    const stage = $('#runStage');
+    if (stage) stage.className = 'run-stage phase-' + snap.interval.type + (snap.paused ? ' paused' : '');
+    const phase = $('#runPhase');
+    if (phase) phase.textContent = RunProgram.intervalLabel(snap.interval.type) + (snap.paused ? ' (paused)' : '');
+    const clock = $('#runClock');
+    if (clock) clock.textContent = RunProgram.fmtMMSS(snap.remaining);
+    const next = $('#runNext');
+    if (next) {
+      const session = RunProgram.getSession(activeRun.index);
+      const nx = session.intervals[snap.index + 1];
+      next.textContent = nx ? ('Next: ' + RunProgram.intervalLabel(nx.type) + ' ' + RunProgram.fmtMMSS(nx.seconds)) : 'Last interval — finish strong!';
+    }
+    const prog = $('#runProg');
+    if (prog) prog.textContent = 'Interval ' + (snap.index + 1) + ' / ' + snap.total + ' · total ' + RunProgram.fmtMMSS(snap.elapsed) + ' / ' + RunProgram.fmtMMSS(RunPlayer.totalDuration());
+    const pauseBtn = $('#runPause');
+    if (pauseBtn) pauseBtn.textContent = snap.paused ? 'Resume' : 'Pause';
+  }
+
+  function onRunComplete() {
+    saveRun(true);
+  }
+
+  function finishRunEarly() {
+    if (!confirm('Finish this run now and save it?')) return;
+    saveRun(false);
+  }
+
+  function cancelRun() {
+    if (!confirm('Stop and discard this run?')) return;
+    RunPlayer.stop();
+    activeRun = null;
+    render();
+  }
+
+  function saveRun(completed) {
+    const snap = RunPlayer.snapshot();
+    const elapsed = Math.round(snap.elapsed || RunPlayer.totalDuration());
+    RunPlayer.stop();
+    const session = RunProgram.getSession(activeRun.index);
+    profile.runs.push({
+      id: Storage.uid(),
+      kind: 'c25k',
+      date: new Date().toISOString(),
+      week: session.week,
+      day: session.day,
+      sessionIndex: activeRun.index,
+      durationSec: elapsed,
+      completed: !!completed,
+    });
+    profile.runs.sort((a, b) => (a.date < b.date ? -1 : 1));
+    // advance the plan only if this was the current "next" session and completed
+    if (completed && activeRun.index === (profile.runState.nextSessionIndex || 0)) {
+      profile.runState.nextSessionIndex = Math.min(RunProgram.totalSessions(), activeRun.index + 1);
+    }
+    save();
+    activeRun = null;
+    showRunSummary(session, elapsed, completed);
+  }
+
+  function showRunSummary(session, elapsed, completed) {
+    const v = $('#view');
+    v.innerHTML = '';
+    v.appendChild(el('div', { class: 'card center' }, [
+      el('h2', {}, [completed ? 'Run complete ✅' : 'Run saved']),
+      el('p', {}, ['Week ' + session.week + ' · Day ' + session.day]),
+      el('p', { class: 'muted' }, ['Time: ' + RunProgram.fmtMMSS(elapsed)]),
+      profile.runState.nextSessionIndex < RunProgram.totalSessions()
+        ? el('p', { class: 'muted small' }, ['Next: Week ' + RunProgram.getSession(profile.runState.nextSessionIndex).week + ' · Day ' + RunProgram.getSession(profile.runState.nextSessionIndex).day])
+        : el('p', { class: 'muted small' }, ['🎉 You finished the whole program!']),
+      el('button', { class: 'btn primary block', onclick: () => { render(); } }, ['Done']),
+    ]));
+  }
+
   // ----------------------------------------------------------------- history
   function renderHistory(v) {
-    if (!profile.workouts.length) {
+    const lifts = (profile.workouts || []).map((w) => ({ type: 'lift', date: w.date, data: w }));
+    const runs = (profile.runs || []).map((r) => ({ type: 'run', date: r.date, data: r }));
+    const all = lifts.concat(runs).sort((a, b) => (a.date < b.date ? 1 : -1)); // newest first
+
+    if (!all.length) {
       v.appendChild(el('div', { class: 'card center' }, [el('p', { class: 'muted' }, ['No workouts yet.'])]));
       return;
     }
     v.appendChild(el('div', { class: 'row between' }, [
       el('h2', {}, ['History']),
-      el('span', { class: 'pill' }, [profile.workouts.length + ' workouts']),
+      el('span', { class: 'pill' }, [lifts.length + ' lifts · ' + runs.length + ' runs']),
     ]));
-    const list = profile.workouts.slice().reverse();
-    list.forEach((w) => {
-      const top = w.exercises.map((ex) => {
-        const best = ex.sets.reduce((m, s) => (s.weight > m ? s.weight : m), 0);
-        const completed = ex.sets.filter((s) => s.done && s.reps >= (ex.targetReps || s.reps)).length;
-        return el('li', {}, [
-          el('span', {}, [ex.name]),
-          el('span', { class: 'muted' }, [fmtW(best) + ' · ' + ex.sets.map((s) => s.done ? s.reps : '–').join('/')]),
-        ]);
-      });
-      v.appendChild(el('details', { class: 'card hist' }, [
-        el('summary', {}, [
-          el('span', { class: 'badge' }, [w.name]),
-          el('span', {}, [' ' + fmtDate(w.date)]),
-          w.bodyWeight ? el('span', { class: 'muted right' }, ['BW ' + fmtW(w.bodyWeight)]) : null,
-        ]),
-        el('ul', { class: 'preview' }, top),
-        el('button', { class: 'btn ghost small', onclick: () => { if (confirm('Delete this workout?')) { profile.workouts = profile.workouts.filter((x) => x.id !== w.id); save(); render(); } } }, ['Delete']),
-      ]));
+    all.forEach((item) => v.appendChild(item.type === 'lift' ? liftHistoryCard(item.data) : runHistoryCard(item.data)));
+  }
+
+  function liftHistoryCard(w) {
+    const top = w.exercises.map((ex) => {
+      const best = ex.sets.reduce((m, s) => (s.weight > m ? s.weight : m), 0);
+      return el('li', {}, [
+        el('span', {}, [ex.name]),
+        el('span', { class: 'muted' }, [fmtW(best) + ' · ' + ex.sets.map((s) => s.done ? s.reps : '–').join('/')]),
+      ]);
     });
+    return el('details', { class: 'card hist' }, [
+      el('summary', {}, [
+        el('span', { class: 'badge' }, [w.name]),
+        el('span', {}, [' ' + fmtDate(w.date)]),
+        w.bodyWeight ? el('span', { class: 'muted right' }, ['BW ' + fmtW(w.bodyWeight)]) : null,
+      ]),
+      el('ul', { class: 'preview' }, top),
+      el('button', { class: 'btn ghost small', onclick: () => { if (confirm('Delete this workout?')) { profile.workouts = profile.workouts.filter((x) => x.id !== w.id); save(); render(); } } }, ['Delete']),
+    ]);
+  }
+
+  function runHistoryCard(r) {
+    return el('details', { class: 'card hist' }, [
+      el('summary', {}, [
+        el('span', { class: 'badge run' }, ['🏃']),
+        el('span', {}, [' ' + fmtDate(r.date)]),
+        el('span', { class: 'muted right' }, [runLabel(r)]),
+      ]),
+      el('ul', { class: 'preview' }, [
+        el('li', {}, [el('span', {}, [r.kind === 'c25k' ? 'Couch to 5K' : 'Custom run']), el('span', { class: 'muted' }, [runLabel(r)])]),
+        r.notes ? el('li', {}, [el('span', { class: 'muted' }, [r.notes])]) : null,
+      ]),
+      el('button', { class: 'btn ghost small', onclick: () => { if (confirm('Delete this run?')) { profile.runs = profile.runs.filter((x) => x.id !== r.id); save(); render(); } } }, ['Delete']),
+    ]);
   }
 
   // ---------------------------------------------------------------- progress
@@ -351,8 +625,34 @@
       el('canvas', { id: 'bwChart', class: 'chart' }),
     ]));
 
+    // running
+    const c25kDone = Math.min(profile.runState ? (profile.runState.nextSessionIndex || 0) : 0, RunProgram.totalSessions());
+    v.appendChild(el('div', { class: 'card' }, [
+      el('div', { class: 'row between' }, [
+        el('h3', {}, ['Running pace']),
+        el('span', { class: 'muted small' }, ['min/' + distUnit()]),
+      ]),
+      el('canvas', { id: 'runChart', class: 'chart' }),
+      el('div', { class: 'muted small', id: 'runStat' }, [
+        (profile.runs || []).length + ' runs logged · C25K ' + c25kDone + '/' + RunProgram.totalSessions() + ' sessions',
+      ]),
+    ]));
+
     drawExercise(exNames[0]);
     drawBodyWeight();
+    drawRuns();
+  }
+
+  function drawRuns() {
+    const pts = (profile.runs || [])
+      .filter((r) => r.kind === 'custom' && r.distance && r.durationSec)
+      .map((r) => ({ x: new Date(r.date).getTime(), y: (r.durationSec / r.distance) / 60, date: r.date }));
+    const canvas = $('#runChart');
+    if (canvas) Charts.drawLineChart(canvas, pts, {
+      color: '#ff9f0a',
+      xLabels: pts.length ? [fmtDate(pts[0].date), fmtDate(pts[pts.length - 1].date)] : null,
+      format: (p) => [fmtDate(p.date), RunProgram.fmtMMSS(p.y * 60) + '/' + distUnit()],
+    });
   }
 
   function drawExercise(name) {
@@ -391,9 +691,12 @@
     const s = profile.settings;
     v.appendChild(el('div', { class: 'card' }, [
       el('h2', {}, ['Settings']),
-      settingSelect('Units', s.unit, [['lbs', 'Pounds (lbs)'], ['kg', 'Kilograms (kg)']], (val) => {
+      settingSelect('Weight units', s.unit, [['lbs', 'Pounds (lbs)'], ['kg', 'Kilograms (kg)']], (val) => {
         if (val === s.unit) return;
         convertUnits(val); save(); render();
+      }),
+      settingSelect('Run distance units', s.distanceUnit || 'km', [['km', 'Kilometers (km)'], ['mi', 'Miles (mi)']], (val) => {
+        s.distanceUnit = val; save(); render();
       }),
       numberField('Bar weight (' + s.unit + ')', s.barWeight, (val) => { s.barWeight = val; save(); }),
       el('div', { class: 'hr' }),
@@ -512,7 +815,7 @@
       el('div', { class: 'plist' }, Storage.listProfiles().map((p) => el('div', {
         class: 'prow' + (profile && p.id === profile.id ? ' active' : ''),
       }, [
-        el('button', { class: 'prow-main', onclick: () => { profile = Storage.setCurrentProfile(p.id); overlay.remove(); renderChrome(); tab = 'workout'; active = null; render(); } },
+        el('button', { class: 'prow-main', onclick: () => { RunPlayer.stop(); profile = Storage.setCurrentProfile(p.id); ensureRunFields(); overlay.remove(); renderChrome(); tab = 'workout'; active = null; activeRun = null; render(); } },
           [el('strong', {}, [p.name]), el('span', { class: 'muted small' }, [' ' + (p.workouts ? p.workouts.length : 0) + ' workouts'])]),
         el('button', { class: 'btn ghost small', onclick: () => { if (Storage.listProfiles().length <= 1) { alert('Keep at least one profile.'); return; } if (confirm('Delete profile "' + p.name + '"? This cannot be undone.')) { Storage.deleteProfile(p.id); profile = Storage.getCurrentProfile(); overlay.remove(); renderChrome(); render(); } } }, ['🗑']),
       ]))),

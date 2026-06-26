@@ -9,6 +9,7 @@ exported/imported as JSON.
 
 ## Features
 
+### Lifting (StrongLifts 5×5)
 - **Workout A / Workout B**, alternating automatically
   - A: Squat · Bench Press · Barbell Row (5×5)
   - B: Squat · Overhead Press (5×5) · Deadlift (1×5)
@@ -19,6 +20,17 @@ exported/imported as JSON.
 - **Plate calculator** per side for every set
 - **Rest timer** with beep + vibrate, ±15s, skip
 - **Body-weight logging** and **progress charts** (per lift + body weight)
+
+### Running
+- **Couch to 5K** — the classic 9-week plan (27 guided sessions)
+  - Full-screen interval player: RUN/walk phases, big countdown, next-interval
+    preview, audio + vibration cues at every transition, pause/skip
+  - Auto-advances through the program as you complete sessions
+- **Custom runs** — log distance, time, notes; pace auto-calculated
+- **km or miles**, with min/km (or min/mi) pace
+- Runs appear in the merged **History** and a running **pace chart** in Progress
+
+### Everything
 - **Multiple profiles** — several people can use the same install
 - **Import / export**
   - Import a StrongLifts CSV export (full history)
@@ -70,7 +82,9 @@ location-independent.
 |------|----------------|
 | `js/storage.js` | Profiles + `localStorage` persistence |
 | `js/program.js` | StrongLifts rules: templates, progression, deload, warmups, plate math |
+| `js/run-program.js` | Couch to 5K plan data (9 weeks × 3 sessions) + helpers |
 | `js/timer.js`   | Rest timer (timestamp-based, survives sleep) |
+| `js/runner.js`  | Guided interval player for C25K (cues, pause/skip) |
 | `js/io.js`      | StrongLifts CSV parser + JSON profile export/import |
 | `js/charts.js`  | Tiny dependency-free `<canvas>` line charts |
 | `js/app.js`     | UI, routing, active-workout flow |
