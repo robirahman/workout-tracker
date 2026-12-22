@@ -35,7 +35,7 @@
     const cues = intervals.map((iv, i) => ({ at: startOf(i), type: iv.type })).slice(1);
     cues.push({ at: startOf(intervals.length), type: 'done' });
     track = WT.Sound.createTrack(cues, title, {
-      play: () => { if (paused) Player.resume(); else if (track) { track.seek(position()); track.play(); } },
+      play: () => { if (paused) Player.resume(); else if (catchUp(true) && track) { track.seek(position()); track.play(); } },
       pause: () => Player.pause(),
       previoustrack: () => Player.back(),
       nexttrack: () => Player.skip(),
@@ -68,14 +68,18 @@
 
   // time ran out: move to whichever interval we should be in by now. That can be
   // several ahead if the page was suspended while the phone slept.
-  function advance() {
+  // Returns false if there is no session left to control.
+  function catchUp(silent) {
+    if (endAt == null) return false;
+    if (paused || Date.now() < endAt) return true;
     while (Date.now() >= endAt) {
       idx++;
-      if (idx >= intervals.length) { complete(); return; }
+      if (idx >= intervals.length) { complete(); return false; }
       endAt += curr().seconds * 1000;
     }
-    cue(curr().type);
+    if (!silent) cue(curr().type);
     if (cbs.onIntervalChange) cbs.onIntervalChange(snapshot());
+    return true;
   }
 
   function remainingNow() {
@@ -103,8 +107,7 @@
   }
 
   function tick() {
-    if (!paused && Date.now() >= endAt) advance();
-    if (endAt == null) return; // session finished
+    if (!catchUp()) return; // session finished
     if (track && !paused) track.sync(position());
     if (cbs.onTick) cbs.onTick(snapshot());
   }
@@ -123,12 +126,14 @@
       timerId = setInterval(tick, 250);
       tick();
     },
-    pause() { if (paused || endAt == null) return; pausedRemaining = Math.max(0, (endAt - Date.now()) / 1000); paused = true; if (track) track.pause(); if (cbs.onTick) cbs.onTick(snapshot()); },
+    // Controls catch up first: lock-screen buttons can arrive before tick() has
+    // run on a page whose timers were suspended.
+    pause() { if (paused || !catchUp(true)) return; pausedRemaining = Math.max(0, (endAt - Date.now()) / 1000); paused = true; if (track) track.pause(); if (cbs.onTick) cbs.onTick(snapshot()); },
     resume() { if (!paused) return; endAt = Date.now() + pausedRemaining * 1000; paused = false; if (track) { track.seek(position()); track.play(); } if (cbs.onTick) cbs.onTick(snapshot()); },
     togglePause() { paused ? this.resume() : this.pause(); },
-    skip() { if (endAt == null) return; jumpTo(idx + 1); },
+    skip() { if (!catchUp(true)) return; jumpTo(idx + 1); },
     // go to the start of the previous interval (on the first one, restart it)
-    back() { if (endAt == null) return; jumpTo(Math.max(0, idx - 1)); },
+    back() { if (!catchUp(true)) return; jumpTo(Math.max(0, idx - 1)); },
     stop() { clearTimer(); if (track) track.stop(); track = null; endAt = null; idx = 0; paused = false; },
     isRunning() { return timerId != null; },
     snapshot,
