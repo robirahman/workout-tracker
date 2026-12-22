@@ -1,7 +1,7 @@
 /* sw.js — offline-first service worker.
  * Bump CACHE version on any asset change to force an update.
  */
-const CACHE = 'workout-tracker-v3';
+const CACHE = 'workout-tracker-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const ASSETS = [
   './js/storage.js',
   './js/program.js',
   './js/run-program.js',
+  './js/sound.js',
   './js/timer.js',
   './js/runner.js',
   './js/charts.js',

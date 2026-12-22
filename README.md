@@ -24,13 +24,15 @@ exported/imported as JSON.
 ### Running
 - **Couch to 5K** — the classic 9-week plan (27 guided sessions)
   - Full-screen interval player: RUN/walk phases, big countdown, next-interval
-    preview, audio + vibration cues at every transition, pause/skip
+    preview, audio + vibration cues at every transition, pause/skip/back
   - Auto-advances through the program as you complete sessions
 - **Custom runs** — log distance, time, notes; pace auto-calculated
 - **km or miles**, with min/km (or min/mi) pace
 - Runs appear in the merged **History** and a running **pace chart** in Progress
 
 ### Everything
+- **Sound while the phone is asleep** — run cues and the rest timer play with the
+  screen locked (may pause other apps' music; can be turned off in Settings)
 - **Multiple profiles** — several people can use the same install
 - **Import / export**
   - Import a StrongLifts CSV export (full history)
@@ -83,8 +85,9 @@ location-independent.
 | `js/storage.js` | Profiles + `localStorage` persistence |
 | `js/program.js` | StrongLifts rules: templates, progression, deload, warmups, plate math |
 | `js/run-program.js` | Couch to 5K plan data (9 weeks × 3 sessions) + helpers |
+| `js/sound.js`   | Cue beeps, and audio tracks that keep playing while the phone sleeps |
 | `js/timer.js`   | Rest timer (timestamp-based, survives sleep) |
-| `js/runner.js`  | Guided interval player for C25K (cues, pause/skip) |
+| `js/runner.js`  | Guided interval player for C25K (cues, pause/skip/back) |
 | `js/io.js`      | StrongLifts CSV parser + JSON profile export/import |
 | `js/charts.js`  | Tiny dependency-free `<canvas>` line charts |
 | `js/app.js`     | UI, routing, active-workout flow |
