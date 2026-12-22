@@ -33,6 +33,7 @@
   const unit = () => profile.settings.unit;
   const fmtW = (w) => (w == null ? '–' : (Math.round(w * 100) / 100) + ' ' + unit());
 
+  const playAsleep = () => profile.settings.soundWhileAsleep !== false; // on by default
   const distUnit = () => profile.settings.distanceUnit || 'km';
   const fmtDist = (d) => (d == null ? '–' : (Math.round(d * 100) / 100) + ' ' + distUnit());
   // pace in mm:ss per distance unit, from distance + seconds
@@ -210,7 +211,7 @@
 
   function startRest(kind) {
     const secs = profile.settings.restSeconds[kind] || profile.settings.restSeconds.normal;
-    Timer.start(secs, updateTimerBar);
+    Timer.start(secs, updateTimerBar, playAsleep());
     showTimerBar();
   }
 
@@ -454,7 +455,7 @@
       onTick: updateRunUI,
       onIntervalChange: updateRunUI,
       onComplete: onRunComplete,
-    });
+    }, { playAsleep: playAsleep(), title: 'Couch to 5K · Week ' + session.week + ' Day ' + session.day });
     render();
     RunPlayer.start();
   }
@@ -472,10 +473,11 @@
       el('div', { class: 'run-prog muted small', id: 'runProg' }, ['']),
     ]));
     v.appendChild(el('div', { class: 'run-controls' }, [
+      el('button', { class: 'btn', 'aria-label': 'Back to previous interval', onclick: () => { RunPlayer.back(); } }, ['◂ Back']),
       el('button', { class: 'btn', id: 'runPause', onclick: () => { RunPlayer.togglePause(); } }, ['Pause']),
       el('button', { class: 'btn', onclick: () => { RunPlayer.skip(); } }, ['Skip ▸']),
-      el('button', { class: 'btn primary', onclick: finishRunEarly }, ['Finish']),
     ]));
+    v.appendChild(el('button', { class: 'btn primary block', onclick: finishRunEarly }, ['Finish']));
     // populate immediately
     updateRunUI(RunPlayer.snapshot());
   }
@@ -698,6 +700,8 @@
       settingSelect('Run distance units', s.distanceUnit || 'km', [['km', 'Kilometers (km)'], ['mi', 'Miles (mi)']], (val) => {
         s.distanceUnit = val; save(); render();
       }),
+      checkboxField('Sound while phone is asleep', playAsleep(), (val) => { s.soundWhileAsleep = val; save(); }),
+      el('div', { class: 'muted small' }, ['Run cues and the rest timer keep sounding with the screen locked. This may pause music from other apps; turn it off to keep your music playing.']),
       numberField('Bar weight (' + s.unit + ')', s.barWeight, (val) => { s.barWeight = val; save(); }),
       el('div', { class: 'hr' }),
       el('h3', {}, ['Current working weights']),

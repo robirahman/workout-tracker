@@ -5,24 +5,9 @@
 (function (WT) {
   'use strict';
 
-  function beep(freq, dur) {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.connect(g); g.connect(ctx.destination);
-      o.type = 'sine'; o.frequency.value = freq || 880;
-      g.gain.setValueAtTime(0.001, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.3, ctx.currentTime + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + (dur || 0.4));
-      o.start(); o.stop(ctx.currentTime + (dur || 0.4));
-    } catch (e) { /* ignore */ }
-  }
-
   function cue(type) {
-    // higher double-beep for RUN, single lower beep for walk/cooldown
-    if (type === 'run') { beep(990, 0.25); setTimeout(() => beep(990, 0.25), 280); }
-    else { beep(520, 0.45); }
-    if (navigator.vibrate) navigator.vibrate(type === 'run' ? [180, 90, 180] : [220]);
+    if (!(track && track.coversCue())) WT.Sound.beep(type);
+    if (navigator.vibrate) navigator.vibrate({ run: [180, 90, 180], done: [200, 100, 200, 100, 200] }[type] || [220]);
   }
 
   let intervals = [], idx = 0, endAt = null, paused = false, pausedRemaining = 0, timerId = null, cbs = {};
@@ -30,26 +15,71 @@
   function curr() { return intervals[idx]; }
   function clearTimer() { if (timerId) clearInterval(timerId); timerId = null; }
 
-  function startInterval(silent) {
+  // audio track (optional) whose timeline matches the session's
+  let playAsleep = false, title = '', track = null;
+
+  function startOf(i) {
+    let t = 0;
+    for (let k = 0; k < i; k++) t += intervals[k].seconds;
+    return t;
+  }
+  function position() {
+    const left = paused ? pausedRemaining : (endAt - Date.now()) / 1000;
+    return startOf(idx) + curr().seconds - left;
+  }
+
+  function startTrack() {
+    if (track) track.stop();
+    track = null;
+    if (!playAsleep) return;
+    const cues = intervals.map((iv, i) => ({ at: startOf(i), type: iv.type })).slice(1);
+    cues.push({ at: startOf(intervals.length), type: 'done' });
+    track = WT.Sound.createTrack(cues, title, {
+      play: () => { if (paused) Player.resume(); else if (track) { track.seek(position()); track.play(); } },
+      pause: () => Player.pause(),
+      previoustrack: () => Player.back(),
+      nexttrack: () => Player.skip(),
+    });
+    track.play();
+  }
+
+  function complete() {
+    clearTimer(); endAt = null; paused = false;
+    cue('done');
+    if (track && track.coversCue()) track = null; // let its final beep finish playing
+    if (cbs.onComplete) cbs.onComplete();
+  }
+
+  // user-initiated jump to the start of interval i; stays paused if paused
+  function jumpTo(i) {
+    idx = i;
+    if (idx >= intervals.length) {
+      if (track) track.stop();
+      track = null;
+      complete();
+      return;
+    }
     endAt = Date.now() + curr().seconds * 1000;
-    if (!silent) cue(curr().type);
+    pausedRemaining = curr().seconds;
+    if (track) track.seek(startOf(idx)); // the cue is at the start of the interval
+    if (!paused) cue(curr().type);
     if (cbs.onIntervalChange) cbs.onIntervalChange(snapshot());
   }
 
+  // time ran out: move to whichever interval we should be in by now. That can be
+  // several ahead if the page was suspended while the phone slept.
   function advance() {
-    idx++;
-    if (idx >= intervals.length) {
-      clearTimer(); endAt = null;
-      if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 200]);
-      beep(660, 0.6);
-      if (cbs.onComplete) cbs.onComplete();
-      return;
+    while (Date.now() >= endAt) {
+      idx++;
+      if (idx >= intervals.length) { complete(); return; }
+      endAt += curr().seconds * 1000;
     }
-    startInterval();
+    cue(curr().type);
+    if (cbs.onIntervalChange) cbs.onIntervalChange(snapshot());
   }
 
   function remainingNow() {
-    if (paused) return pausedRemaining;
+    if (paused) return Math.round(pausedRemaining);
     if (endAt == null) return 0;
     return Math.max(0, Math.round((endAt - Date.now()) / 1000));
   }
@@ -73,24 +103,33 @@
   }
 
   function tick() {
+    if (!paused && Date.now() >= endAt) advance();
+    if (endAt == null) return; // session finished
+    if (track && !paused) track.sync(position());
     if (cbs.onTick) cbs.onTick(snapshot());
-    if (!paused && remainingNow() <= 0) advance();
   }
 
   const Player = {
-    load(ivs, callbacks) { intervals = ivs.slice(); cbs = callbacks || {}; idx = 0; paused = false; endAt = null; },
+    load(ivs, callbacks, opts) {
+      this.stop();
+      playAsleep = !!(opts && opts.playAsleep); title = (opts && opts.title) || '';
+      intervals = ivs.slice(); cbs = callbacks || {}; idx = 0;
+    },
     start() {
       idx = 0; paused = false;
       clearTimer();
-      startInterval(true); // first interval: no cue beyond UI
+      endAt = Date.now() + curr().seconds * 1000; // first interval: no cue beyond UI
+      startTrack();
       timerId = setInterval(tick, 250);
       tick();
     },
-    pause() { if (paused || endAt == null) return; pausedRemaining = remainingNow(); paused = true; if (cbs.onTick) cbs.onTick(snapshot()); },
-    resume() { if (!paused) return; endAt = Date.now() + pausedRemaining * 1000; paused = false; if (cbs.onTick) cbs.onTick(snapshot()); },
+    pause() { if (paused || endAt == null) return; pausedRemaining = Math.max(0, (endAt - Date.now()) / 1000); paused = true; if (track) track.pause(); if (cbs.onTick) cbs.onTick(snapshot()); },
+    resume() { if (!paused) return; endAt = Date.now() + pausedRemaining * 1000; paused = false; if (track) { track.seek(position()); track.play(); } if (cbs.onTick) cbs.onTick(snapshot()); },
     togglePause() { paused ? this.resume() : this.pause(); },
-    skip() { if (endAt == null) return; advance(); },
-    stop() { clearTimer(); endAt = null; idx = 0; paused = false; },
+    skip() { if (endAt == null) return; jumpTo(idx + 1); },
+    // go to the start of the previous interval (on the first one, restart it)
+    back() { if (endAt == null) return; jumpTo(Math.max(0, idx - 1)); },
+    stop() { clearTimer(); if (track) track.stop(); track = null; endAt = null; idx = 0; paused = false; },
     isRunning() { return timerId != null; },
     snapshot,
     totalDuration() { return intervals.reduce((a, i) => a + i.seconds, 0); },
